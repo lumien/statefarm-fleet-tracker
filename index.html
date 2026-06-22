@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>State Farm Fleet Tracker</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+:root {
+  --bg: #0d1117;
+  --card: #161b22;
+  --border: #30363d;
+  --text: #c9d1d9;
+  --muted: #8b949e;
+  --accent: #58a6ff;
+  --airborne: #3fb950;
+  --ground: #58a6ff;
+  --departure: #d29922;
+  --arrival: #3fb950;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+header {
+  padding: 0.75rem 1.5rem;
+  background: #010409;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+  z-index: 1000;
+}
+
+header h1 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.status-dot.ok { background: var(--airborne); }
+.status-dot.err { background: #f85149; }
+.status-dot.wait { background: var(--departure); }
+
+.main-container {
+  display: grid;
+  grid-template-columns: 1fr 380px;
+  flex: 1;
+  overflow: hidden;
+}
+
+#map {
+  height: 100%;
+  width: 100%;
+  background: #0d1117;
+  z-index: 1;
+}
+
+.side-panel {
+  background: var(--card);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.panel-section {
+  padding: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-section h2 {
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: 0.75rem;
+}
+
+.aircraft-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.aircraft-card {
+  background: #21262d;
+  border-radius: 8px;
+  padding: 0.75rem;
+  border-left: 3px solid var(--muted);
+  transition: border-color 0.3s;
+  cursor: pointer;
+}
+
+.aircraft-card.airborne { border-left-color: var(--airborne); }
+.aircraft-card.ground { border-left-color: var(--ground); }
+
+.aircraft-card .tail {
+  font-weight: 700;
+  font-size: 1rem;
+  margin-bottom: 0.25rem;
+}
+
+.aircraft-card .details {
+  font-size: 0.78rem;
+  color: var(--muted);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.15rem 0.5rem;
+}
+
+.aircraft-card .details span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aircraft-card .status-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  margin-top: 0.35rem;
+}
+
+.status-badge.airborne { background: rgba(63,185,80,0.15); color: var(--airborne); }
+.status-badge.ground { background: rgba(88,166,255,0.15); color: var(--ground); }
+
+.log-section {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem;
+}
+
+.log-section h2 {
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: 0.75rem;
+  position: sticky;
+  top: 0;
+  background: var(--card);
+  padding-bottom: 0.5rem;
+  z-index: 2;
+}
+
+.log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.log-table th {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 2px solid var(--border);
+  color: var(--muted);
+  font-weight: 600;
+  position: sticky;
+  top: 2rem;
+  background: var(--card);
+  z-index: 1;
+}
+
+.log-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.log-table .event-departure { color: var(--departure); font-weight: 600; }
+.log-table .event-arrival { color: var(--arrival); font-weight: 600; }
+
+.log-empty {
+  text-align: center;
+  color: var(--muted);
+  padding: 2rem 1rem;
+  font-size: 0.85rem;
+}
+
+.airplane-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.5s ease;
+}
+
+.airplane-icon svg {
+  filter: drop-shadow(0 1px 3px rgba(0,0,0,0.5));
+}
+
+.leaflet-popup-content-wrapper {
+  background: var(--card) !important;
+  color: var(--text) !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--border) !important;
+}
+
+.leaflet-popup-tip { background: var(--card) !important; }
+
+.leaflet-popup-content {
+  margin: 10px 14px !important;
+  font-size: 0.8rem !important;
+  line-height: 1.5 !important;
+}
+
+.leaflet-popup-content strong {
+  color: var(--accent);
+}
+
+@media (max-width: 900px) {
+  .main-container {
+    grid-template-columns: 1fr;
+    grid-template-rows: 50% 50%;
+  }
+  #map { height: 100%; }
+  .side-panel { border-left: none; border-top: 1px solid var(--border); }
+  header h1 { font-size: 0.95rem; }
+}
+
+@media (max-width: 500px) {
+  header { padding: 0.5rem 1rem; }
+  .panel-section { padding: 0.75rem; }
+  .log-section { padding: 0.75rem; }
+}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>State Farm Fleet Tracker</h1>
+  <div style="font-size:0.8rem;color:var(--muted)">
+    <span class="status-dot wait" id="status-dot"></span>
+    <span id="api-status">Initializing...</span>
+  </div>
+</header>
+
+<div class="main-container">
+  <div id="map"></div>
+  <div class="side-panel">
+    <div class="panel-section">
+      <h2>Aircraft</h2>
+      <div class="aircraft-cards" id="aircraft-cards"></div>
+    </div>
+    <div class="log-section">
+      <h2>Flight Log</h2>
+      <div id="flight-log"></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function() {
+  const PROXY_URL = 'https://statefarm-fleet-tracker.YOUR_SUBDOMAIN.workers.dev';
+  const POLL_INTERVAL = 60000;
+
+  const AIRCRAFT = {
+    a1e03e: { tail: 'N22SF', model: 'Gulfstream GVII-G500', serial: '72108' },
+    a5225b: { tail: 'N43SF', model: 'Gulfstream GVII-G500', serial: '72116' },
+    a549da: { tail: 'N44SF', model: 'Gulfstream GVII-G500', serial: '72122' },
+    aa40c5: { tail: 'N76SF', model: 'Gulfstream GVII-G500', serial: '72124' }
+  };
+
+  const STORAGE_KEY = 'statefarm_flight_log';
+  const STATE_KEY = 'statefarm_aircraft_state';
+
+  let map, markers = {}, prevStates = {}, flightLog = [];
+
+  function initMap() {
+    map = L.map('map', { zoomControl: true, attributionControl: false }).setView([39.5, -98], 4);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      maxZoom: 19,
+      subdomains: 'abcd'
+    }).addTo(map);
+    L.control.attribution({ position: 'bottomright', prefix: false })
+      .addAttribution('&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> contributors')
+      .addTo(map);
+  }
+
+  function createAirplaneIcon(heading, onGround) {
+    const color = onGround ? '#58a6ff' : '#3fb950';
+    const svg = `<svg width="28" height="28" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">
+      <g transform="rotate(${heading || 0},14,14)">
+        <path d="M14 2 L18 22 L14 18 L10 22 Z" fill="${color}" stroke="#fff" stroke-width="0.5"/>
+      </g>
+    </svg>`;
+    return L.divIcon({
+      html: `<div class="airplane-icon" style="transform:rotate(${heading || 0}deg)">${svg}</div>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+      className: ''
+    });
+  }
+
+  function loadFlightLog() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) flightLog = JSON.parse(raw);
+    } catch(e) { flightLog = []; }
+  }
+
+  function saveFlightLog() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(flightLog));
+    } catch(e) {}
+  }
+
+  function loadPrevStates() {
+    try {
+      const raw = localStorage.getItem(STATE_KEY);
+      if (raw) prevStates = JSON.parse(raw);
+    } catch(e) { prevStates = {}; }
+  }
+
+  function savePrevStates() {
+    try {
+      localStorage.setItem(STATE_KEY, JSON.stringify(prevStates));
+    } catch(e) {}
+  }
+
+  function addLogEntry(tail, event, details) {
+    const now = new Date();
+    const entry = {
+      time: now.toISOString(),
+      tail: tail,
+      event: event,
+      details: details
+    };
+    flightLog.unshift(entry);
+    if (flightLog.length > 500) flightLog = flightLog.slice(0, 500);
+    saveFlightLog();
+    renderFlightLog();
+  }
+
+  function renderFlightLog() {
+    const el = document.getElementById('flight-log');
+    if (flightLog.length === 0) {
+      el.innerHTML = '<div class="log-empty">No flights recorded yet. Data will appear when aircraft change state.</div>';
+      return;
+    }
+    let html = '<table class="log-table"><thead><tr><th>Time</th><th>Tail</th><th>Event</th><th>Details</th></tr></thead><tbody>';
+    for (const entry of flightLog) {
+      const t = new Date(entry.time);
+      const timeStr = t.toLocaleString();
+      const eventClass = entry.event === 'Departure' ? 'event-departure' : 'event-arrival';
+      html += `<tr>
+        <td>${timeStr}</td>
+        <td><strong>${entry.tail}</strong></td>
+        <td class="${eventClass}">${entry.event}</td>
+        <td>${entry.details}</td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    el.innerHTML = html;
+  }
+
+  function detectStateTransition(icao, onGround, lat, lon, alt) {
+    const prev = prevStates[icao];
+    const tail = AIRCRAFT[icao] ? AIRCRAFT[icao].tail : icao;
+
+    if (prev === undefined) {
+      prevStates[icao] = onGround;
+      savePrevStates();
+      return;
+    }
+
+    if (prev === true && onGround === false) {
+      const pos = lat && lon ? `${lat.toFixed(4)}, ${lon.toFixed(4)}` : 'Unknown';
+      const altStr = alt ? `${Math.round(alt * 3.28084)} ft` : '';
+      addLogEntry(tail, 'Departure', `${pos} ${altStr}`);
+    } else if (prev === false && onGround === true) {
+      const pos = lat && lon ? `${lat.toFixed(4)}, ${lon.toFixed(4)}` : 'Unknown';
+      addLogEntry(tail, 'Arrival', pos);
+    }
+
+    prevStates[icao] = onGround;
+    savePrevStates();
+  }
+
+  function updateAircraftCards(states) {
+    const container = document.getElementById('aircraft-cards');
+    const stateMap = {};
+    for (const s of states) {
+      if (s[0]) stateMap[s[0]] = s;
+    }
+
+    let html = '';
+    for (const [icao, info] of Object.entries(AIRCRAFT)) {
+      const s = stateMap[icao];
+      const onGround = s ? s[8] : null;
+      const callsign = s && s[1] ? s[1].trim() : 'N/A';
+      const alt = s && s[7] != null ? Math.round(s[7] * 3.28084) : null;
+      const vel = s && s[9] != null ? Math.round(s[9] * 1.94384) : null;
+      const heading = s && s[10] != null ? Math.round(s[10]) : null;
+      const lastContact = s && s[4] ? new Date(s[4] * 1000).toLocaleTimeString() : '--';
+
+      let statusClass = 'ground';
+      let statusText = 'UNKNOWN';
+      if (onGround === true) { statusClass = 'ground'; statusText = 'ON GROUND'; }
+      else if (onGround === false) { statusClass = 'airborne'; statusText = 'AIRBORNE'; }
+
+      html += `<div class="aircraft-card ${statusClass}" onclick="window.panToAircraft('${icao}')">
+        <div class="tail">${info.tail}</div>
+        <div class="details">
+          <span>Callsign: ${callsign}</span>
+          <span>Alt: ${alt != null ? alt.toLocaleString() + ' ft' : '--'}</span>
+          <span>Speed: ${vel != null ? vel + ' kts' : '--'}</span>
+          <span>Hdg: ${heading != null ? heading + '°' : '--'}</span>
+          <span>Seen: ${lastContact}</span>
+          <span>Model: ${info.model}</span>
+        </div>
+        <span class="status-badge ${statusClass}">${statusText}</span>
+      </div>`;
+    }
+
+    container.innerHTML = html;
+  }
+
+  function updateMarkers(states) {
+    const seen = new Set();
+    for (const s of states) {
+      const icao = s[0];
+      if (!icao || !AIRCRAFT[icao]) continue;
+      seen.add(icao);
+
+      const lat = s[6], lon = s[5], heading = s[10], onGround = s[8];
+      if (lat == null || lon == null) continue;
+
+      const icon = createAirplaneIcon(heading || 0, onGround);
+
+      if (markers[icao]) {
+        markers[icao].setLatLng([lat, lon]);
+        markers[icao].setIcon(icon);
+      } else {
+        const marker = L.marker([lat, lon], { icon: icon }).addTo(map);
+        marker.bindPopup(buildPopup(icao, s));
+        marker.on('click', function() { this.openPopup(); });
+        markers[icao] = marker;
+      }
+
+      markers[icao]._popupContent = buildPopup(icao, s);
+      if (markers[icao].getPopup()) {
+        markers[icao].getPopup().setContent(markers[icao]._popupContent);
+      }
+
+      detectStateTransition(icao, onGround, lat, lon, s[7]);
+    }
+
+    for (const [icao, marker] of Object.entries(markers)) {
+      if (!seen.has(icao)) {
+        map.removeLayer(marker);
+        delete markers[icao];
+      }
+    }
+  }
+
+  function buildPopup(icao, s) {
+    const info = AIRCRAFT[icao];
+    const callsign = s[1] ? s[1].trim() : 'N/A';
+    const alt = s[7] != null ? Math.round(s[7] * 3.28084) : null;
+    const vel = s[9] != null ? Math.round(s[9] * 1.94384) : null;
+    const heading = s[10] != null ? Math.round(s[10]) : null;
+    const onGround = s[8];
+    const lat = s[6], lon = s[5];
+    const lastContact = s[4] ? new Date(s[4] * 1000).toLocaleString() : 'N/A';
+
+    let status = onGround === true ? 'On Ground' : onGround === false ? 'Airborne' : 'Unknown';
+    let statusColor = onGround === true ? '#58a6ff' : onGround === false ? '#3fb950' : '#8b949e';
+
+    return `<div style="min-width:180px">
+      <strong style="font-size:1rem">${info.tail}</strong><br>
+      <span style="color:${statusColor};font-weight:600">${status}</span><br>
+      <hr style="border-color:#30363d;margin:6px 0">
+      Callsign: ${callsign}<br>
+      Altitude: ${alt != null ? alt.toLocaleString() + ' ft' : 'N/A'}<br>
+      Speed: ${vel != null ? vel + ' kts' : 'N/A'}<br>
+      Heading: ${heading != null ? heading + '°' : 'N/A'}<br>
+      Position: ${lat != null ? lat.toFixed(4) : '?'}, ${lon != null ? lon.toFixed(4) : '?'}<br>
+      Model: ${info.model}<br>
+      Serial: ${info.serial}<br>
+      Last Contact: ${lastContact}
+    </div>`;
+  }
+
+  window.panToAircraft = function(icao) {
+    const marker = markers[icao];
+    if (marker) {
+      map.setView(marker.getLatLng(), Math.max(map.getZoom(), 8));
+      marker.openPopup();
+    }
+  };
+
+  function setStatus(ok, msg) {
+    const dot = document.getElementById('status-dot');
+    const text = document.getElementById('api-status');
+    dot.className = 'status-dot ' + (ok ? 'ok' : 'err');
+    text.textContent = msg;
+  }
+
+  async function fetchStates() {
+    const dot = document.getElementById('status-dot');
+    dot.className = 'status-dot wait';
+    document.getElementById('api-status').textContent = 'Polling...';
+
+    try {
+      const icaoList = Object.keys(AIRCRAFT).join('&icao24=');
+      const resp = await fetch(`${PROXY_URL}/states/all?icao24=${icaoList}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      const states = data.states || [];
+      updateMarkers(states);
+      updateAircraftCards(states);
+      setStatus(true, `Live (${states.length} of ${Object.keys(AIRCRAFT).length} reporting)`);
+    } catch(e) {
+      setStatus(false, `Error: ${e.message}`);
+    }
+  }
+
+  function init() {
+    loadFlightLog();
+    loadPrevStates();
+    initMap();
+    renderFlightLog();
+    updateAircraftCards([]);
+    fetchStates();
+    setInterval(fetchStates, POLL_INTERVAL);
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
+</script>
+</body>
+</html>
